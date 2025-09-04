@@ -91,18 +91,20 @@
 pub mod experimental;
 pub mod virtual_keyboard;
 
-use crate::virtual_keyboard::{VirtualKey, VirtualKeyboard, VirtualKeyboardPlugin, VirtualKeyboardPos};
+#[cfg(feature = "clipboard")]
 use arboard::Clipboard;
+
+use crate::virtual_keyboard::{VirtualKey, VirtualKeyboard, VirtualKeyboardPlugin, VirtualKeyboardPos};
 use bevy::app::{App, Plugin, Update};
-use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 #[cfg(feature = "log")]
 use bevy::log::error;
-use bevy::prelude::{in_state, IntoScheduleConfigs, KeyCode, States};
 use bevy::prelude::{
     Alpha, ButtonInput, Changed, Commands, Component, Deref, DerefMut, Entity, Event, EventReader, EventWriter,
     GlobalTransform, MouseButton, Query, Res, ResMut, Resource, Text, Time, Timer, TimerMode, Touches, With, Without,
 };
+use bevy::prelude::{IntoScheduleConfigs, KeyCode, States, in_state};
 use bevy::text::TextColor;
 use bevy::ui::Interaction;
 use regex_lite::Regex;
@@ -206,7 +208,7 @@ pub enum TextFocusChanged {
 #[derive(Component)]
 pub struct TextEditFocus;
 
-/// Mark a text is editable.  
+/// Mark a text is editable.
 /// You can limit which characters are allowed to enter through `filter_in` and `filter_out` attribute (regex is supported):
 /// ```rust
 /// use bevy::prelude::*;
@@ -294,18 +296,26 @@ impl TextEditConfig {
 
 #[derive(Resource)]
 struct ClipboardMng {
+    #[cfg(feature = "clipboard")]
     clipboard: Option<Clipboard>,
 }
 
 impl ClipboardMng {
     fn new() -> Self {
-        match Clipboard::new() {
-            Ok(c) => Self { clipboard: Some(c) },
-            Err(_e) => {
-                #[cfg(feature = "log")]
-                error!("Failed to create clipboard: {}", _e);
-                Self { clipboard: None }
+        #[cfg(feature = "clipboard")]
+        {
+            match Clipboard::new() {
+                Ok(c) => Self { clipboard: Some(c) },
+                Err(_e) => {
+                    #[cfg(feature = "log")]
+                    error!("Failed to create clipboard: {}", _e);
+                    Self { clipboard: None }
+                }
             }
+        }
+        #[cfg(not(feature = "clipboard"))]
+        {
+            Self {}
         }
     }
 }
@@ -426,7 +436,8 @@ fn listen_keyboard_input(
     mut events: EventReader<KeyboardInput>,
     mut edit_text: Query<(&mut Text, &mut CursorPosition, &TextEditable), With<TextEditFocus>>,
     display_cursor: Res<DisplayTextCursor>,
-    mut clipboard_mng: ResMut<ClipboardMng>,
+    #[cfg(feature = "clipboard")] mut clipboard_mng: ResMut<ClipboardMng>,
+    #[cfg(not(feature = "clipboard"))] _clipboard_mng: ResMut<ClipboardMng>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
 ) {
     let is_ctrl_pressed = keyboard_input.pressed(KeyCode::ControlRight) || keyboard_input.pressed(KeyCode::ControlLeft);
@@ -463,14 +474,21 @@ fn listen_keyboard_input(
                 }
                 Key::Character(character) => {
                     let append_text = if character == "v" && is_ctrl_pressed {
-                        if let Some(clipboard) = clipboard_mng.clipboard.as_mut() {
-                            clipboard
-                                .get_text()
-                                .unwrap_or_default()
-                                .chars()
-                                .filter(|&c| !is_ignored(ignore_list, allow_list, c.to_string()))
-                                .collect()
-                        } else {
+                        #[cfg(feature = "clipboard")]
+                        {
+                            if let Some(clipboard) = clipboard_mng.clipboard.as_mut() {
+                                clipboard
+                                    .get_text()
+                                    .unwrap_or_default()
+                                    .chars()
+                                    .filter(|&c| !is_ignored(ignore_list, allow_list, c.to_string()))
+                                    .collect()
+                            } else {
+                                String::new()
+                            }
+                        }
+                        #[cfg(not(feature = "clipboard"))]
+                        {
                             String::new()
                         }
                     } else {
